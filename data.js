@@ -120,7 +120,56 @@ const TICKETS = [
     plan: '500 Mega Empresarial',
     priority: 'Alta',
     symptom: 'Cliente relata que está sem acesso à internet no servidor Linux do caixa. Cabo conectado, mas não abre nenhum site.',
-    hint: 'Use "ip a" para checar o IP da interface e "ip route" para ver se há rota padrão (default gateway).',
+    hint: 'Siga o guia passo a passo abaixo para testar do físico (cabo) até a internet e descobrir onde o pacote trava.',
+    pipelineStages: [
+      { id: 'link', label: '1. Cabo / Link', layer: 'Camada 1' },
+      { id: 'ip', label: '2. IP Local', layer: 'Camada 2' },
+      { id: 'route', label: '3. Rota / Gateway', layer: 'Camada 2' },
+      { id: 'olt', label: '4. Fibra / OLT', layer: 'Camada 1' },
+      { id: 'net', label: '5. Internet', layer: 'Externo' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'ethtool eth0',
+        stage: 'link',
+        status: 'ok',
+        title: 'Verificar cabo físico',
+        why: 'Sempre começamos pela Camada 1: o cabo está realmente conectado e negociando velocidade?',
+        meaning: 'TUDO OK no cabo! "Link detected: yes" e "1000Mb/s" provam que a placa de rede e o cabo estão funcionando perfeitamente.'
+      },
+      {
+        cmd: 'ip a',
+        stage: 'ip',
+        status: 'ok',
+        title: 'Verificar endereço IP',
+        why: 'Com o cabo OK, checamos se a interface eth0 possui um endereço IP configurado.',
+        meaning: 'TUDO OK no IP! A interface eth0 está UP e tem o IP fixo 192.168.10.50/24. Ou seja, o servidor tem identidade na rede local.'
+      },
+      {
+        cmd: 'ip route',
+        stage: 'route',
+        status: 'error',
+        title: 'Verificar tabela de rotas (Gateway)',
+        why: 'Ter IP não basta: o Linux precisa saber para qual roteador (gateway) enviar pacotes que vão para fora da rede local.',
+        meaning: 'FALHA ENCONTRADA AQUI! Só existe a rota local (192.168.10.0/24). FALTA a linha "default via 192.168.10.1" (rota padrão). Sem ela, o Linux não sabe por qual porta sair para a internet!'
+      },
+      {
+        cmd: 'ping 8.8.8.8',
+        stage: 'net',
+        status: 'error',
+        title: 'Testar saída para a Internet',
+        why: 'Vamos confirmar o efeito prático da falta de rota padrão tentando alcançar o DNS do Google (8.8.8.8).',
+        meaning: 'CONFIRMADO: "Network is unreachable" (Rede inalcançável). O pacote nem sai do Linux porque não há rota padrão indicando o caminho para fora.'
+      },
+      {
+        cmd: 'olt-status',
+        stage: 'olt',
+        status: 'ok',
+        title: 'Checar sinal na OLT (via IXC)',
+        why: 'Só para descartar problema na fibra do provedor, consultamos a ONU na OLT.',
+        meaning: 'FIBRA OK! A ONU está ONLINE com sinal -18.4 dBm (excelente). Isso prova 100% que o problema não é na fibra, e sim na falta de rota padrão no Linux do cliente.'
+      }
+    ],
     terminalContext: {
       hostname: 'caixa-padaria',
       commands: {
@@ -156,7 +205,7 @@ const TICKETS = [
       { id: 'c', text: 'Interface de rede eth0 está fisicamente desconectada (DOWN).', correct: false },
       { id: 'd', text: 'Queda de sessão BGP no roteador de borda do provedor.', correct: false }
     ],
-    explanation: 'A interface eth0 está UP com IP fixo 192.168.10.50/24 e pinga o roteador local (192.168.10.1), mas "ip route" não mostra a rota "default via 192.168.10.1". Por isso o ping para 8.8.8.8 retorna "Network is unreachable".'
+    explanation: 'A interface eth0 está UP com IP fixo 192.168.10.50/24 e o cabo/fibra estão OK, mas "ip route" não tem a linha "default via 192.168.10.1". Sem rota padrão, o Linux só alcança a própria rede local e retorna "Network is unreachable" para qualquer IP da internet (como 8.8.8.8). Como corrigir no Linux: sudo ip route add default via 192.168.10.1.'
   },
   {
     id: 'SGP-8823',
@@ -165,7 +214,38 @@ const TICKETS = [
     plan: '300 Mega Fibra',
     priority: 'Média',
     symptom: 'Cliente reclama que o Wi-Fi conecta mas não navega. No SGP a autenticação PPPoE caiu há 15 minutos.',
-    hint: 'Consulte o status da OLT com "olt-status" e cheque a interface do cliente.',
+    hint: 'Siga os passos abaixo para conferir se o problema é na rede do NOC ou na fibra óptica da cliente.',
+    pipelineStages: [
+      { id: 'noc', label: '1. Servidor NOC', layer: 'Interno' },
+      { id: 'net', label: '2. Internet Provedor', layer: 'Borda' },
+      { id: 'olt', label: '3. Fibra / OLT', layer: 'Camada 1' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'ip a',
+        stage: 'noc',
+        status: 'ok',
+        title: 'Checar estação do NOC',
+        why: 'Confirmar que o nosso servidor de gerência no NOC está conectado à rede interna.',
+        meaning: 'NOC OK! Interface eth0 ativa com IP 10.200.0.15/24.'
+      },
+      {
+        cmd: 'ping 8.8.8.8',
+        stage: 'net',
+        status: 'ok',
+        title: 'Checar se o provedor tem Internet',
+        why: 'Descartar uma queda geral do provedor (BGP/link de trânsito).',
+        meaning: 'INTERNET DO PROVEDOR OK! Ping respondendo em 12.4 ms. O problema é isolado na cliente.'
+      },
+      {
+        cmd: 'olt-status',
+        stage: 'olt',
+        status: 'error',
+        title: 'Consultar sinal da ONU na OLT (via SGP)',
+        why: 'Quando o PPPoE cai de repente, o primeiro lugar a olhar no SGP é o sinal óptico da ONU/ONT na OLT.',
+        meaning: 'FALHA ENCONTRADA AQUI! Status: LOS (Loss of Signal) e RX: -40.0 dBm. Isso significa que NÃO está chegando luz da fibra na ONT da cliente (fibra rompida, dobrada ou conector solto).'
+      }
+    ],
     terminalContext: {
       hostname: 'noc-sgp',
       commands: {
@@ -183,7 +263,7 @@ const TICKETS = [
       { id: 'c', text: 'Erro de configuração de OSPF no Core.', correct: false },
       { id: 'd', text: 'Conflito de IP fixo na rede local da cliente.', correct: false }
     ],
-    explanation: 'O comando "olt-status" mostrou Status: LOS (Loss of Signal) e RX em -40.0 dBm. Isso é um problema de Camada 1 (Acesso à Rede / Física): fibra rompida, dobrada ou conector solto na ONT. Ação: abrir OS técnica de campo no SGP.'
+    explanation: 'O comando "olt-status" mostrou Status: LOS (Loss of Signal) e RX em -40.0 dBm (o normal é entre -15 e -25 dBm). Isso é uma falha física (Camada 1): a luz não chega na ONT. Ação no SGP: abrir OS para técnico de campo verificar o cabo drop/conector.'
   },
   {
     id: 'IXC-4105',
@@ -192,7 +272,47 @@ const TICKETS = [
     plan: '600 Mega',
     priority: 'Alta',
     symptom: 'Computador da recepção (Linux) não pega rede após troca de cabo. Técnico quer saber se o DHCP está entregando IP.',
-    hint: 'Rode "ip a" e "ethtool eth0" para verificar o link físico e o endereço IP.',
+    hint: 'Use o guia passo a passo para separar o que é problema de cabo físico do que é problema de DHCP.',
+    pipelineStages: [
+      { id: 'link', label: '1. Cabo / Link', layer: 'Camada 1' },
+      { id: 'ip', label: '2. IP via DHCP', layer: 'Camada 2/4' },
+      { id: 'route', label: '3. Tabela de Rotas', layer: 'Camada 2' },
+      { id: 'olt', label: '4. Fibra / OLT', layer: 'Camada 1' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'ethtool eth0',
+        stage: 'link',
+        status: 'ok',
+        title: 'Testar o cabo recém-trocado',
+        why: 'Como o cabo acabou de ser trocado, verificamos se ele fechou link físico corretamente.',
+        meaning: 'CABO OK! "Link detected: yes" a 1000Mb/s. O cabo novo está perfeito.'
+      },
+      {
+        cmd: 'ip a',
+        stage: 'ip',
+        status: 'error',
+        title: 'Verificar se o DHCP entregou IP',
+        why: 'Se o cabo está bom, a placa eth0 deveria ter recebido um endereço IPv4 ("inet") do servidor DHCP.',
+        meaning: 'FALHA ENCONTRADA AQUI! A eth0 está UP, mas aparece "(sem endereço inet IPv4 atribuído)". O computador não recebeu IP — ou o DHCP está fora, ou a porta do switch está na VLAN errada.'
+      },
+      {
+        cmd: 'ip route',
+        stage: 'route',
+        status: 'error',
+        title: 'Conferir tabela de rotas',
+        why: 'Sem IP via DHCP, o computador também não recebe o gateway padrão.',
+        meaning: 'CONFIRMADO: tabela de rotas vazia. Sem IP e sem gateway, não há comunicação.'
+      },
+      {
+        cmd: 'olt-status',
+        stage: 'olt',
+        status: 'ok',
+        title: 'Checar ONT na OLT',
+        why: 'Confirmar se a fibra da clínica está normal.',
+        meaning: 'FIBRA OK! ONT ONLINE com sinal -19.2 dBm. O problema está na entrega de DHCP/VLAN dentro da rede local.'
+      }
+    ],
     terminalContext: {
       hostname: 'recepcao-clinica',
       commands: {
@@ -223,7 +343,7 @@ const TICKETS = [
       { id: 'c', text: 'A ONT está sem sinal óptico na OLT.', correct: false },
       { id: 'd', text: 'Roteador de borda não está anunciando prefixo BGP.', correct: false }
     ],
-    explanation: 'O link físico está ativo (1000Mb/s, Link detected: yes) e a ONT está ONLINE, mas a interface eth0 não tem nenhum endereço IPv4 ("inet"). Isso indica falha na obtenção de IP via DHCP (ou porta configurada na VLAN incorreta).'
+    explanation: 'O link físico está ativo (1000Mb/s, Link detected: yes) e a ONT está ONLINE, mas a interface eth0 não tem nenhum endereço IPv4 ("inet"). Isso prova que o cabo funciona, mas o PC não recebeu IP do servidor DHCP (ou está plugado em uma porta com VLAN errada).'
   }
 ];
 
@@ -292,7 +412,6 @@ const STUDY_TOPICS = [
         'Convergência muito rápida para falhas internas.'
       ],
       rightTitle: 'BGP (EGP - Externo)',
-      leftItems2: [],
       rightItems: [
         'Usado ENTRE Sistemas Autônomos (provedor ↔ operadoras / IX.br / Internet).',
         'Protocolo Path-Vector: escolhe rotas por políticas (AS-Path, Local-Pref, MED).',

@@ -3,6 +3,7 @@
 let selectedNodeId = NETWORK_NODES[0].id;
 let selectedTicketId = TICKETS[0].id;
 const solvedTickets = new Set();
+const ticketProgress = {}; // { [ticketId]: { stages: { [stageId]: 'ok'|'error' }, cmds: Set } }
 
 let currentFilter = 'all';
 let quizIndex = 0;
@@ -102,6 +103,75 @@ function renderTicketList() {
   });
 }
 
+function getTicketProgress(ticketId) {
+  if (!ticketProgress[ticketId]) {
+    ticketProgress[ticketId] = { stages: {}, cmds: new Set() };
+  }
+  return ticketProgress[ticketId];
+}
+
+function renderPipeline(ticket) {
+  const prog = getTicketProgress(ticket.id);
+  const el = document.getElementById('ticket-pipeline');
+  el.innerHTML = ticket.pipelineStages
+    .map((stage) => {
+      const st = prog.stages[stage.id];
+      const cls = st === 'ok' ? 'status-ok' : st === 'error' ? 'status-error' : '';
+      const label = st === 'ok' ? 'OK' : st === 'error' ? 'FALHA' : 'Não testado';
+      return `
+        <div class="stage-box ${cls}">
+          <div class="stage-status-icon">${label}</div>
+          <div class="stage-label">${stage.label}</div>
+          <div class="stage-layer">${stage.layer}</div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderGuidedSteps(ticket) {
+  const prog = getTicketProgress(ticket.id);
+  const el = document.getElementById('guided-steps');
+  el.innerHTML = ticket.guidedSteps
+    .map((step, idx) => {
+      const isDone = prog.cmds.has(step.cmd);
+      const cls = isDone ? (step.status === 'ok' ? 'done-ok' : 'done-error') : '';
+      return `
+        <div class="step-row ${cls}">
+          <div class="step-info">
+            <div class="step-title">Passo ${idx + 1}: ${step.title}</div>
+            <div class="step-why">${step.why}</div>
+          </div>
+          <button class="btn-run-step" data-step-cmd="${step.cmd}">
+            ${isDone ? 'Reexecutar' : 'Testar'}: ${step.cmd}
+          </button>
+        </div>
+      `;
+    })
+    .join('');
+
+  el.querySelectorAll('.btn-run-step').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      runTerminalCommand(btn.dataset.stepCmd);
+    });
+  });
+}
+
+function showExplainer(step) {
+  const box = document.getElementById('terminal-explainer');
+  if (!step) {
+    box.className = 'explainer-box hidden';
+    box.innerHTML = '';
+    return;
+  }
+  const cls = step.status === 'ok' ? 'exp-ok' : 'exp-error';
+  box.className = `explainer-box ${cls}`;
+  box.innerHTML = `
+    <strong>O que a saída de <code>${step.cmd}</code> significa:</strong><br/>
+    ${step.meaning}
+  `;
+}
+
 function loadTicketWorkspace() {
   const ticket = getActiveTicket();
   document.getElementById('ticket-info').innerHTML = `
@@ -115,8 +185,11 @@ function loadTicketWorkspace() {
   document.getElementById('term-prompt').textContent = `root@${host}:~$`;
 
   const out = document.getElementById('terminal-output');
-  out.innerHTML = `<div class="term-line-out">Sessão conectada em <strong>${host}</strong>. Digite <code>help</code> para ver os comandos disponíveis.</div>`;
+  out.innerHTML = `<div class="term-line-out">Sessão conectada em <strong>${host}</strong>. Clique nos passos do roteiro acima ou digite <code>help</code>.</div>`;
 
+  renderPipeline(ticket);
+  renderGuidedSteps(ticket);
+  showExplainer(null);
   renderDiagnosisBox(ticket);
 }
 
@@ -194,6 +267,18 @@ function runTerminalCommand(rawCmd) {
   out.appendChild(cmdLine);
   out.appendChild(outLine);
   out.scrollTop = out.scrollHeight;
+
+  // Atualiza o radar visual e o tradutor se o comando fizer parte do roteiro
+  const normalizedCmd = cmd === 'ip addr' ? 'ip a' : cmd;
+  const matchedStep = ticket.guidedSteps.find((s) => s.cmd === normalizedCmd);
+  if (matchedStep) {
+    const prog = getTicketProgress(ticket.id);
+    prog.cmds.add(matchedStep.cmd);
+    prog.stages[matchedStep.stage] = matchedStep.status;
+    renderPipeline(ticket);
+    renderGuidedSteps(ticket);
+    showExplainer(matchedStep);
+  }
 }
 
 document.getElementById('terminal-form').addEventListener('submit', (e) => {

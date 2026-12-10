@@ -57,6 +57,26 @@
         <div class="noc-workspace">
           <div id="ticket-info" class="card ticket-info"></div>
 
+          <!-- Radar Visual do Caminho do Pacote -->
+          <div class="card pipeline-card">
+            <div class="pipeline-header">
+              <h4>Onde está o problema? (Radar Visual)</h4>
+              <span class="pipeline-legend">
+                <i class="dot-neutral"></i> Não testado
+                <i class="dot-ok"></i> OK
+                <i class="dot-err"></i> Falha
+              </span>
+            </div>
+            <div id="ticket-pipeline" class="ticket-pipeline"></div>
+          </div>
+
+          <!-- Guia Passo a Passo Interativo -->
+          <div class="card guide-card">
+            <h4>Roteiro de Investigação (Passo a Passo)</h4>
+            <p class="guide-sub">Clique em "Testar" em cada passo (ou digite o comando no terminal) para ver o que está funcionando e onde trava.</p>
+            <div id="guided-steps" class="guided-steps"></div>
+          </div>
+
           <div class="terminal-window">
             <div class="terminal-header">
               <span class="term-dots"><i></i><i></i><i></i></span>
@@ -83,6 +103,9 @@
               />
             </form>
           </div>
+
+          <!-- Tradutor da Saída do Terminal -->
+          <div id="terminal-explainer" class="explainer-box hidden"></div>
 
           <div id="ticket-diagnosis" class="card diagnosis-card"></div>
         </div>
