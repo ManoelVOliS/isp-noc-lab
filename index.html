@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ISP NOC Lab — Redes, Linux & Provedor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="status-dot" title="NOC Online"></div>
+      <div>
+        <h1>ISP NOC Lab</h1>
+        <p>Simulador de Provedor, Terminal Linux & Guia Técnico</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="mapa">1. Mapa & TCP/IP</button>
+      <button class="tab-btn" data-tab="noc">2. Mini-NOC (SGP/IXC)</button>
+      <button class="tab-btn" data-tab="guia">3. Guia & Comparativos</button>
+      <button class="tab-btn" data-tab="quiz">4. Simulado</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- ABA 1: MAPA DA REDE & CAMADAS TCP/IP -->
+    <section id="tab-mapa" class="tab-panel active">
+      <div class="section-header">
+        <h2>Caminho do Pacote no Provedor (FTTH → Borda)</h2>
+        <p>Clique em cada equipamento para ver o que ele faz, em qual camada TCP/IP atua e dicas de NOC.</p>
+      </div>
+
+      <div id="network-map" class="network-map"></div>
+      <div id="node-detail" class="card detail-card"></div>
+
+      <div class="section-header mt-lg">
+        <h2>Modelo TCP/IP (4 Camadas)</h2>
+        <p>Entenda onde cada protocolo e comando Linux atua durante um diagnóstico.</p>
+      </div>
+      <div id="tcpip-layers" class="layers-grid"></div>
+    </section>
+
+    <!-- ABA 2: MINI-NOC + TERMINAL LINUX -->
+    <section id="tab-noc" class="tab-panel">
+      <div class="section-header">
+        <h2>Mini-NOC: Fila de Chamados (SGP / IXC) + Terminal Linux</h2>
+        <p>Selecione um chamado, investigue usando comandos Linux no terminal e escolha o diagnóstico correto.</p>
+      </div>
+
+      <div class="noc-layout">
+        <aside class="tickets-sidebar">
+          <h3>Chamados Abertos</h3>
+          <div id="ticket-list" class="ticket-list"></div>
+        </aside>
+
+        <div class="noc-workspace">
+          <div id="ticket-info" class="card ticket-info"></div>
+
+          <div class="terminal-window">
+            <div class="terminal-header">
+              <span class="term-dots"><i></i><i></i><i></i></span>
+              <span id="term-title" class="term-title">root@noc-lab:~</span>
+              <button id="btn-clear-term" class="btn-small">Limpar</button>
+            </div>
+            <div id="terminal-output" class="terminal-output"></div>
+            <div class="terminal-quick-cmds">
+              <span>Atalhos:</span>
+              <button class="cmd-chip" data-cmd="ip a">ip a</button>
+              <button class="cmd-chip" data-cmd="ip route">ip route</button>
+              <button class="cmd-chip" data-cmd="ethtool eth0">ethtool eth0</button>
+              <button class="cmd-chip" data-cmd="ping 8.8.8.8">ping 8.8.8.8</button>
+              <button class="cmd-chip" data-cmd="olt-status">olt-status</button>
+              <button class="cmd-chip" data-cmd="help">help</button>
+            </div>
+            <form id="terminal-form" class="terminal-input-row">
+              <span id="term-prompt" class="term-prompt">root@noc:~$</span>
+              <input
+                type="text"
+                id="terminal-input"
+                autocomplete="off"
+                placeholder="Digite um comando (ex: ip a, ip route, olt-status, help)..."
+              />
+            </form>
+          </div>
+
+          <div id="ticket-diagnosis" class="card diagnosis-card"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 3: GUIA RÁPIDO & COMPARATIVOS -->
+    <section id="tab-guia" class="tab-panel">
+      <div class="section-header">
+        <h2>Guia Rápido & Comparativos de Redes</h2>
+        <p>Resumo direto ao ponto dos principais conceitos cobrados em suporte e NOC de ISP.</p>
+      </div>
+
+      <div class="filter-bar">
+        <button class="filter-btn active" data-filter="all">Todos</button>
+        <button class="filter-btn" data-filter="linux">Linux</button>
+        <button class="filter-btn" data-filter="enderecamento">IP Fixo / DHCP</button>
+        <button class="filter-btn" data-filter="roteamento">OSPF / BGP / Rotas</button>
+        <button class="filter-btn" data-filter="conceitos">VLAN</button>
+        <button class="filter-btn" data-filter="ftth">ONU / ONT / OLT</button>
+        <button class="filter-btn" data-filter="erp">SGP / IXC</button>
+      </div>
+
+      <div id="study-grid" class="study-grid"></div>
+    </section>
+
+    <!-- ABA 4: SIMULADO / QUIZ -->
+    <section id="tab-quiz" class="tab-panel">
+      <div class="section-header">
+        <h2>Simulado Técnico — Entrevista NOC / Suporte ISP</h2>
+        <p>Teste seus conhecimentos com feedback imediato em cada questão.</p>
+      </div>
+
+      <div id="quiz-container" class="card quiz-card"></div>
+    </section>
+  </main>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

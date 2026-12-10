@@ -1,0 +1,404 @@
+// Base de dados técnica do ISP NOC Lab
+
+const NETWORK_NODES = [
+  {
+    id: 'cliente',
+    title: 'Cliente / Roteador Wi-Fi',
+    subtitle: 'Dispositivo final (PC, Celular)',
+    badge: 'Acesso',
+    tcpLayers: ['Aplicação (4)', 'Transporte (3)', 'Internet (2)'],
+    summary: 'Onde o usuário acessa sites e aplicativos. Recebe IP privado via DHCP do roteador ou da ONT.',
+    details: [
+      'Usa DHCP para pegar IP, máscara, gateway e DNS automaticamente (ou IP fixo em servidores/câmeras).',
+      'Comandos úteis no Linux do cliente: ip a, ip route, ping 8.8.8.8, ss -tuln.'
+    ],
+    ispTip: 'Se o cliente tem IP 169.254.x.x (APIPA) ou sem IP na interface, o problema geralmente é DHCP ou cabo/link.'
+  },
+  {
+    id: 'onu-ont',
+    title: 'ONU / ONT',
+    subtitle: 'Equipamento na casa do cliente',
+    badge: 'FTTH / GPON',
+    tcpLayers: ['Acesso à Rede (1)', 'Internet (2)'],
+    summary: 'Converte o sinal óptico (luz da fibra) em sinal elétrico (cabo Ethernet / Wi-Fi).',
+    details: [
+      'ONU (Optical Network Unit): geralmente opera em modo bridge (só converte fibra para cabo) e precisa de um roteador separado.',
+      'ONT (Optical Network Terminal): equipamento completo que já faz roteamento, NAT, DHCP e Wi-Fi na casa do cliente.'
+    ],
+    ispTip: 'Sinal óptico (RX) ideal costuma ficar entre -15 dBm e -25 dBm. Abaixo de -28 dBm (sinal fraco) gera quedas e lentidão.'
+  },
+  {
+    id: 'olt',
+    title: 'OLT',
+    subtitle: 'Optical Line Terminal (no provedor)',
+    badge: 'Concentrador Óptico',
+    tcpLayers: ['Acesso à Rede (1)'],
+    summary: 'Equipamento central no POP/Datacenter do provedor que gerencia centenas ou milhares de ONUs/ONTs via fibra óptica (GPON/EPON).',
+    details: [
+      'Autoriza (provisiona) novas ONUs/ONTs, aplica perfis de velocidade e separa o tráfego usando VLANs.',
+      'Integra-se com sistemas como SGP e IXC para provisionamento automático e consulta de sinal óptico.'
+    ],
+    ispTip: 'Se várias ONUs da mesma porta PON caem juntas, suspeite de rompimento de fibra (LOS) no ramal ou problema na porta da OLT.'
+  },
+  {
+    id: 'core',
+    title: 'Switch / Roteador Core',
+    subtitle: 'VLANs + OSPF (Rede Interna)',
+    badge: 'Backbone ISP',
+    tcpLayers: ['Acesso à Rede (1)', 'Internet (2)'],
+    summary: 'Interliga as OLTs, servidores (PPPoE/DHCP/DNS) e POPs internos do provedor.',
+    details: [
+      'VLAN: separa logicamente redes diferentes no mesmo cabo físico (ex.: VLAN 100 para clientes, VLAN 200 para gerência de OLTs).',
+      'OSPF: protocolo de roteamento dinâmico interno (IGP) que descobre automaticamente as melhores rotas dentro do provedor.'
+    ],
+    ispTip: 'OSPF converge rápido quando um link interno cai, redirecionando o tráfego por outra rota automaticamente.'
+  },
+  {
+    id: 'borda',
+    title: 'Roteador de Borda',
+    subtitle: 'BGP (Sistemas Autônomos)',
+    badge: 'Edge / AS',
+    tcpLayers: ['Internet (2)', 'Transporte (3) - TCP 179'],
+    summary: 'Faz a fronteira entre a rede do provedor (seu ASN) e a Internet (operadoras de trânsito e PTT/IX.br).',
+    details: [
+      'Usa BGP (Border Gateway Protocol) para anunciar os blocos de IPs públicos do provedor e receber rotas da Internet.',
+      'Permite políticas avançadas de engenharia de tráfego (escolher por qual operadora sair ou entrar).'
+    ],
+    ispTip: 'Enquanto o OSPF cuida das rotas DENTRO do provedor, o BGP cuida das rotas ENTRE provedores (Internet).'
+  },
+  {
+    id: 'internet',
+    title: 'Internet / IX.br',
+    subtitle: 'Trânsito IP e CDNs (Google, Meta)',
+    badge: 'Externo',
+    tcpLayers: ['Aplicação (4)', 'Transporte (3)', 'Internet (2)'],
+    summary: 'Conjunto global de Sistemas Autônomos (AS) interconectados via BGP.',
+    details: [
+      'Tráfego para Google, Netflix, Cloudflare e outros conteúdos chega mais rápido via PTT (IX.br) e CDNs.',
+      'Ferramentas como traceroute/mtr mostram por quais saltos (roteadores) o pacote passa até o destino.'
+    ],
+    ispTip: 'Se o cliente navega em sites locais mas não abre sites internacionais, verifique as sessões BGP com os links de trânsito.'
+  }
+];
+
+const TCP_IP_LAYERS = [
+  {
+    number: 4,
+    name: 'Aplicação',
+    protocols: 'HTTP/HTTPS, DNS, DHCP, SSH, BGP',
+    description: 'Onde rodam os serviços e aplicativos que o usuário ou o técnico interage diretamente.',
+    diagnostic: 'Testes: curl, dig/nslookup, acesso web, login SSH.'
+  },
+  {
+    number: 3,
+    name: 'Transporte',
+    protocols: 'TCP (confiável, orientado a conexão) e UDP (rápido, sem conexão)',
+    description: 'Garante a entrega dos dados entre portas de origem e destino (ex.: porta 80/443 web, 53 DNS, 179 BGP).',
+    diagnostic: 'Testes: ss -tuln, nc -zv host porta, análise de portas bloqueadas.'
+  },
+  {
+    number: 2,
+    name: 'Internet (Rede)',
+    protocols: 'IP (IPv4/IPv6), ICMP, OSPF',
+    description: 'Endereçamento lógico (IP) e roteamento de pacotes entre redes diferentes.',
+    diagnostic: 'Testes: ip a, ip route, ping, traceroute.'
+  },
+  {
+    number: 1,
+    name: 'Acesso à Rede (Enlace + Física)',
+    protocols: 'Ethernet, Wi-Fi, GPON (Fibra), VLAN (802.1Q), ARP',
+    description: 'Transmissão física (luz na fibra, pulso elétrico no cabo) e endereçamento MAC na rede local.',
+    diagnostic: 'Testes: ip link, ethtool eth0, ip neigh (tabela ARP), nível de sinal óptico na OLT.'
+  }
+];
+
+const TICKETS = [
+  {
+    id: 'IXC-4091',
+    system: 'IXC Provedor',
+    client: 'Padaria Pão Quente LTDA',
+    plan: '500 Mega Empresarial',
+    priority: 'Alta',
+    symptom: 'Cliente relata que está sem acesso à internet no servidor Linux do caixa. Cabo conectado, mas não abre nenhum site.',
+    hint: 'Use "ip a" para checar o IP da interface e "ip route" para ver se há rota padrão (default gateway).',
+    terminalContext: {
+      hostname: 'caixa-padaria',
+      commands: {
+        'ip a': `1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN
+    inet 127.0.0.1/8 scope host lo
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP
+    link/ether 52:54:00:1a:2b:3c brd ff:ff:ff:ff:ff:ff
+    inet 192.168.10.50/24 brd 192.168.10.255 scope global eth0`,
+        'ip addr': `1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN
+    inet 127.0.0.1/8 scope host lo
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP
+    link/ether 52:54:00:1a:2b:3c brd ff:ff:ff:ff:ff:ff
+    inet 192.168.10.50/24 brd 192.168.10.255 scope global eth0`,
+        'ip link': `1: lo: <LOOPBACK,UP,LOWER_UP> state UNKNOWN
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> state UP`,
+        'ip route': `192.168.10.0/24 dev eth0 proto kernel scope link src 192.168.10.50`,
+        'ping 192.168.10.1': `PING 192.168.10.1 (192.168.10.1) 56(84) bytes of data.
+64 bytes from 192.168.10.1: icmp_seq=1 ttl=64 time=0.82 ms
+64 bytes from 192.168.10.1: icmp_seq=2 ttl=64 time=0.79 ms
+--- 192.168.10.1 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss`,
+        'ping 8.8.8.8': `ping: connect: Network is unreachable`,
+        'ethtool eth0': `Settings for eth0:
+    Speed: 1000Mb/s
+    Duplex: Full
+    Link detected: yes`,
+        'olt-status': `[IXC -> OLT-02 PON 0/1/4] ONU: HWTC-99A1 | Status: ONLINE | RX: -18.4 dBm (OK)`
+      }
+    },
+    options: [
+      { id: 'a', text: 'Falta de rota padrão (default gateway) na tabela de rotas do Linux (IP fixo incompleto).', correct: true },
+      { id: 'b', text: 'Rompimento de fibra na ONU/OLT (sinal óptico em LOS).', correct: false },
+      { id: 'c', text: 'Interface de rede eth0 está fisicamente desconectada (DOWN).', correct: false },
+      { id: 'd', text: 'Queda de sessão BGP no roteador de borda do provedor.', correct: false }
+    ],
+    explanation: 'A interface eth0 está UP com IP fixo 192.168.10.50/24 e pinga o roteador local (192.168.10.1), mas "ip route" não mostra a rota "default via 192.168.10.1". Por isso o ping para 8.8.8.8 retorna "Network is unreachable".'
+  },
+  {
+    id: 'SGP-8823',
+    system: 'SGP',
+    client: 'Maria Oliveira (Residencial)',
+    plan: '300 Mega Fibra',
+    priority: 'Média',
+    symptom: 'Cliente reclama que o Wi-Fi conecta mas não navega. No SGP a autenticação PPPoE caiu há 15 minutos.',
+    hint: 'Consulte o status da OLT com "olt-status" e cheque a interface do cliente.',
+    terminalContext: {
+      hostname: 'noc-sgp',
+      commands: {
+        'olt-status': `[SGP -> OLT-CENTRO PON 0/2/1] ONU: ZTEG-44B2 | Status: LOS (Loss of Signal) | RX: -40.0 dBm | Última queda: há 15 min`,
+        'ip a': `1: lo: <LOOPBACK,UP,LOWER_UP> inet 127.0.0.1/8
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> inet 10.200.0.15/24 (Servidor NOC)`,
+        'ip route': `default via 10.200.0.1 dev eth0
+10.200.0.0/24 dev eth0 proto kernel scope link src 10.200.0.15`,
+        'ping 8.8.8.8': `64 bytes from 8.8.8.8: icmp_seq=1 ttl=57 time=12.4 ms (NOC com internet normal)`
+      }
+    },
+    options: [
+      { id: 'a', text: 'Problema de DNS no servidor do provedor.', correct: false },
+      { id: 'b', text: 'Perda de sinal óptico (LOS) entre a OLT e a ONU/ONT — possível fibra rompida ou desconectada.', correct: true },
+      { id: 'c', text: 'Erro de configuração de OSPF no Core.', correct: false },
+      { id: 'd', text: 'Conflito de IP fixo na rede local da cliente.', correct: false }
+    ],
+    explanation: 'O comando "olt-status" mostrou Status: LOS (Loss of Signal) e RX em -40.0 dBm. Isso é um problema de Camada 1 (Acesso à Rede / Física): fibra rompida, dobrada ou conector solto na ONT. Ação: abrir OS técnica de campo no SGP.'
+  },
+  {
+    id: 'IXC-4105',
+    system: 'IXC Provedor',
+    client: 'Clínica Saúde Total',
+    plan: '600 Mega',
+    priority: 'Alta',
+    symptom: 'Computador da recepção (Linux) não pega rede após troca de cabo. Técnico quer saber se o DHCP está entregando IP.',
+    hint: 'Rode "ip a" e "ethtool eth0" para verificar o link físico e o endereço IP.',
+    terminalContext: {
+      hostname: 'recepcao-clinica',
+      commands: {
+        'ip a': `1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN
+    inet 127.0.0.1/8 scope host lo
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP
+    link/ether 08:00:27:88:11:aa brd ff:ff:ff:ff:ff:ff
+    (sem endereço inet IPv4 atribuído)`,
+        'ip addr': `1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN
+    inet 127.0.0.1/8 scope host lo
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP
+    link/ether 08:00:27:88:11:aa brd ff:ff:ff:ff:ff:ff
+    (sem endereço inet IPv4 atribuído)`,
+        'ip link': `1: lo: <LOOPBACK,UP,LOWER_UP> state UNKNOWN
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> state UP`,
+        'ethtool eth0': `Settings for eth0:
+    Speed: 1000Mb/s
+    Duplex: Full
+    Link detected: yes`,
+        'ip route': `(tabela de rotas vazia)`,
+        'ping 8.8.8.8': `ping: connect: Network is unreachable`,
+        'olt-status': `[IXC -> OLT-01 PON 0/1/2] ONT: FHTT-12C0 | Status: ONLINE | RX: -19.2 dBm (OK)`
+      }
+    },
+    options: [
+      { id: 'a', text: 'Cabo de rede está desconectado (Link detected: no).', correct: false },
+      { id: 'b', text: 'Interface eth0 está UP com link físico OK, mas não recebeu IP via DHCP (servidor DHCP inativo ou VLAN errada na porta).', correct: true },
+      { id: 'c', text: 'A ONT está sem sinal óptico na OLT.', correct: false },
+      { id: 'd', text: 'Roteador de borda não está anunciando prefixo BGP.', correct: false }
+    ],
+    explanation: 'O link físico está ativo (1000Mb/s, Link detected: yes) e a ONT está ONLINE, mas a interface eth0 não tem nenhum endereço IPv4 ("inet"). Isso indica falha na obtenção de IP via DHCP (ou porta configurada na VLAN incorreta).'
+  }
+];
+
+const STUDY_TOPICS = [
+  {
+    category: 'linux',
+    tag: 'Linux & Interfaces',
+    title: 'Comandos Essenciais de Rede no Linux',
+    content: [
+      'ip a (ou ip addr) — mostra interfaces, endereços IPv4/IPv6 e MAC.',
+      'ip link — mostra o estado físico/lógico das interfaces (UP/DOWN).',
+      'ip route — exibe a tabela de roteamento (incluindo o default gateway).',
+      'ethtool eth0 — verifica velocidade (100/1000Mb), duplex e se há link físico.',
+      'ping <ip> — testa conectividade na Camada Internet (ICMP).',
+      'traceroute <ip> — mostra o caminho (saltos/roteadores) até o destino.',
+      'ss -tuln — lista portas TCP/UDP abertas escutando no servidor.'
+    ]
+  },
+  {
+    category: 'enderecamento',
+    tag: 'Endereçamento',
+    title: 'IP Fixo vs DHCP',
+    comparison: {
+      leftTitle: 'IP Fixo (Estático)',
+      leftItems: [
+        'Configurado manualmente no equipamento.',
+        'Nunca muda, ideal para servidores, OLTs, roteadores, impressoras e câmeras.',
+        'Exige atenção para não causar conflito de IP ou esquecer o gateway/DNS.'
+      ],
+      rightTitle: 'DHCP (Dinâmico)',
+      rightItems: [
+        'Um servidor DHCP entrega IP, máscara, gateway e DNS automaticamente.',
+        'Ideal para celulares, notebooks e clientes residenciais.',
+        'Evita trabalho manual e reduz erros de digitação na rede.'
+      ]
+    }
+  },
+  {
+    category: 'roteamento',
+    tag: 'Roteamento',
+    title: 'Roteamento Estático vs Dinâmico',
+    comparison: {
+      leftTitle: 'Roteamento Estático',
+      leftItems: [
+        'Rotas cadastradas manualmente pelo administrador.',
+        'Não consome CPU/memória trocando anúncios.',
+        'Se um link cair, a rota NÃO muda sozinha (baixa escalabilidade).'
+      ],
+      rightTitle: 'Roteamento Dinâmico',
+      rightItems: [
+        'Roteadores trocam informações e aprendem rotas automaticamente (OSPF, BGP).',
+        'Se um link cair, recalcula o melhor caminho sozinho.',
+        'Essencial em provedores de internet (ISPs) com vários POPs e links.'
+      ]
+    }
+  },
+  {
+    category: 'roteamento',
+    tag: 'OSPF vs BGP',
+    title: 'Diferença entre OSPF e BGP',
+    comparison: {
+      leftTitle: 'OSPF (IGP - Interno)',
+      leftItems: [
+        'Usado DENTRO do mesmo Sistema Autônomo (rede interna do provedor).',
+        'Protocolo Link-State: escolhe o caminho mais rápido baseado em custo/banda.',
+        'Convergência muito rápida para falhas internas.'
+      ],
+      rightTitle: 'BGP (EGP - Externo)',
+      leftItems2: [],
+      rightItems: [
+        'Usado ENTRE Sistemas Autônomos (provedor ↔ operadoras / IX.br / Internet).',
+        'Protocolo Path-Vector: escolhe rotas por políticas (AS-Path, Local-Pref, MED).',
+        'Roda sobre TCP porta 179 e suporta toda a tabela de rotas da Internet.'
+      ]
+    }
+  },
+  {
+    category: 'conceitos',
+    tag: 'Camada 2',
+    title: 'VLAN (Conceito)',
+    content: [
+      'VLAN (Virtual Local Area Network) permite dividir um único switch físico em várias redes lógicas isoladas.',
+      'Funciona na Camada de Acesso à Rede (Enlace / Camada 2, padrão IEEE 802.1Q).',
+      'No provedor: separa tráfego de clientes (ex.: VLAN 100), gerência de equipamentos (VLAN 200) e links corporativos, aumentando a segurança e reduzindo broadcast.'
+    ]
+  },
+  {
+    category: 'ftth',
+    tag: 'Fibra Óptica (GPON)',
+    title: 'ONU vs ONT vs OLT',
+    content: [
+      'OLT (Optical Line Terminal): fica no provedor/POP. É o "cérebro" da rede óptica que distribui o sinal para várias fibras e gerencia os clientes.',
+      'ONU (Optical Network Unit): fica no cliente. Converte o sinal de fibra em Ethernet (normalmente em modo Bridge, precisando de roteador).',
+      'ONT (Optical Network Terminal): fica no cliente. Além de converter a fibra, já faz papel de roteador, Wi-Fi, NAT e telefone (VoIP).'
+    ]
+  },
+  {
+    category: 'erp',
+    tag: 'Sistemas de Provedor',
+    title: 'SGP e IXC Provedor',
+    content: [
+      'SGP e IXC Soft são os principais sistemas ERP/CRM usados por provedores de internet (ISPs) no Brasil.',
+      'Centralizam cadastro de clientes, financeiro (boletos/bloqueio automático), abertura de chamados e ordens de serviço (OS).',
+      'Integram diretamente com RADIUS/PPPoE e OLTs para liberar acesso, consultar sinal óptico da ONU/ONT e provisionar clientes sem precisar acessar a OLT via linha de comando toda vez.'
+    ]
+  }
+];
+
+const QUIZ_QUESTIONS = [
+  {
+    question: 'Qual comando Linux mostra o endereço IP, máscara e status das interfaces de rede?',
+    options: ['ip route', 'ip a', 'ethtool --route', 'traceroute'],
+    answer: 1,
+    explanation: '"ip a" (ou "ip addr") exibe todas as interfaces de rede, seus endereços IPv4/IPv6, máscaras e endereços MAC.'
+  },
+  {
+    question: 'Qual a principal diferença entre OSPF e BGP em um provedor de internet?',
+    options: [
+      'OSPF é usado para roteamento interno (IGP) dentro do provedor; BGP é usado para trocar rotas externas (EGP) entre Sistemas Autônomos na Internet.',
+      'OSPF funciona apenas em fibra óptica e BGP apenas em cabo de rede.',
+      'BGP é usado para entregar IP via DHCP e OSPF para criar VLANs.',
+      'Não há diferença, ambos servem apenas para roteamento estático.'
+    ],
+    answer: 0,
+    explanation: 'OSPF é um protocolo IGP (interno) focado em rapidez e custo de link dentro da rede do provedor. BGP é um protocolo EGP (externo) baseado em políticas para conectar o provedor (ASN) à Internet.'
+  },
+  {
+    question: 'Em uma rede FTTH (GPON), qual equipamento fica instalado no POP/Datacenter do provedor gerenciando as portas PON?',
+    options: ['ONT', 'ONU', 'OLT', 'CPE Wi-Fi'],
+    answer: 2,
+    explanation: 'A OLT (Optical Line Terminal) fica no provedor e concentra/gerencia as ONUs e ONTs instaladas nas casas dos clientes.'
+  },
+  {
+    question: 'Para que serve o conceito de VLAN em uma rede?',
+    options: [
+      'Aumentar a potência do sinal óptico na fibra.',
+      'Segmentar logicamente uma rede física em redes isoladas na Camada 2, melhorando segurança e organização.',
+      'Substituir o protocolo BGP na borda do provedor.',
+      'Atribuir nomes de domínio (DNS) para endereços IP.'
+    ],
+    answer: 1,
+    explanation: 'A VLAN (Virtual LAN) isola domínios de broadcast logicamente na Camada 2 (Ethernet), permitindo separar clientes, gerência e serviços no mesmo switch/cabo.'
+  },
+  {
+    question: 'Um servidor Linux tem IP fixo configurado, pinga o gateway local, mas dá "Network is unreachable" ao pingar 8.8.8.8. Qual comando confirma se falta a rota padrão?',
+    options: ['ip route', 'ls -la', 'cat /etc/hostname', 'uptime'],
+    answer: 0,
+    explanation: '"ip route" mostra a tabela de roteamento. Sem a linha "default via <gateway>", o Linux não sabe para onde enviar pacotes destinados a redes externas.'
+  },
+  {
+    question: 'Qual o papel de sistemas como SGP e IXC em um provedor de internet?',
+    options: [
+      'São protocolos de roteamento dinâmico concorrentes do OSPF.',
+      'São sistemas operacionais Linux para roteadores de borda.',
+      'São plataformas ERP/CRM para gestão de clientes, financeiro, chamados, OS e integração com RADIUS/OLT.',
+      'São tipos de conectores de fibra óptica.'
+    ],
+    answer: 2,
+    explanation: 'SGP e IXC são os ERPs mais usados por ISPs no Brasil para gerenciar clientes, financeiro, suporte/OS e provisionamento integrado com a rede.'
+  },
+  {
+    question: 'Em qual camada do modelo TCP/IP atuam os protocolos IP e ICMP (usado no ping)?',
+    options: ['Camada de Aplicação', 'Camada de Transporte', 'Camada de Internet (Rede)', 'Camada de Acesso à Rede'],
+    answer: 2,
+    explanation: 'IP (IPv4/IPv6) e ICMP atuam na Camada de Internet (equivalente à Camada 3 do modelo OSI), responsável pelo endereçamento lógico e roteamento.'
+  },
+  {
+    question: 'Quando é mais indicado usar IP Fixo em vez de DHCP?',
+    options: [
+      'Em celulares de visitantes conectados ao Wi-Fi.',
+      'Em servidores, OLTs, switches de gerência e impressoras de rede que precisam ser encontrados sempre no mesmo endereço.',
+      'Apenas quando o cabo de rede não funciona.',
+      'Nunca, o DHCP substitui totalmente o IP fixo em qualquer equipamento.'
+    ],
+    answer: 1,
+    explanation: 'Equipamentos de infraestrutura e servidores precisam de IP fixo para que o endereço não mude e os serviços/gerência permaneçam acessíveis.'
+  }
+];
