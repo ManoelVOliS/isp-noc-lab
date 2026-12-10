@@ -172,6 +172,21 @@ function showExplainer(step) {
   `;
 }
 
+function renderQuickCommands(ticket) {
+  const bar = document.querySelector('.terminal-quick-cmds');
+  const cmds = Object.keys(ticket.terminalContext.commands).filter((c) => c !== 'ip addr');
+  bar.innerHTML = `
+    <span>Atalhos:</span>
+    ${cmds.map((c) => `<button class="cmd-chip" data-cmd="${c}">${c}</button>`).join('')}
+    <button class="cmd-chip" data-cmd="help">help</button>
+  `;
+  bar.querySelectorAll('.cmd-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      runTerminalCommand(chip.dataset.cmd);
+    });
+  });
+}
+
 function loadTicketWorkspace() {
   const ticket = getActiveTicket();
   document.getElementById('ticket-info').innerHTML = `
@@ -187,6 +202,7 @@ function loadTicketWorkspace() {
   const out = document.getElementById('terminal-output');
   out.innerHTML = `<div class="term-line-out">Sessão conectada em <strong>${host}</strong>. Clique nos passos do roteiro acima ou digite <code>help</code>.</div>`;
 
+  renderQuickCommands(ticket);
   renderPipeline(ticket);
   renderGuidedSteps(ticket);
   showExplainer(null);

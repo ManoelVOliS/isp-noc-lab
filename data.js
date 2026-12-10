@@ -344,6 +344,285 @@ const TICKETS = [
       { id: 'd', text: 'Roteador de borda não está anunciando prefixo BGP.', correct: false }
     ],
     explanation: 'O link físico está ativo (1000Mb/s, Link detected: yes) e a ONT está ONLINE, mas a interface eth0 não tem nenhum endereço IPv4 ("inet"). Isso prova que o cabo funciona, mas o PC não recebeu IP do servidor DHCP (ou está plugado em uma porta com VLAN errada).'
+  },
+  {
+    id: 'SGP-8904',
+    system: 'SGP',
+    client: 'Carlos Mendes (Residencial)',
+    plan: '400 Mega Fibra',
+    priority: 'Média',
+    symptom: 'Cliente reclama que a internet está muito lenta, vídeos travam e jogos desconectam o tempo todo.',
+    hint: 'A ONU está conectada, mas verifique o nível de sinal óptico (RX) na OLT e teste a perda de pacotes com ping.',
+    pipelineStages: [
+      { id: 'ip', label: '1. IP / Conexão', layer: 'Camada 2' },
+      { id: 'olt', label: '2. Sinal Óptico', layer: 'Camada 1' },
+      { id: 'net', label: '3. Estabilidade', layer: 'Camada 2' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'ip a',
+        stage: 'ip',
+        status: 'ok',
+        title: 'Conferir se o cliente tem IP válido',
+        why: 'Confirmar que o cliente está autenticado e com IP ativo na interface.',
+        meaning: 'IP OK! Interface UP com IP 100.64.12.88/24 (CGNAT do provedor). O cliente está conectado.'
+      },
+      {
+        cmd: 'olt-status',
+        stage: 'olt',
+        status: 'error',
+        title: 'Medir sinal óptico na OLT (SGP)',
+        why: 'Lentidão e quedas intermitentes em fibra quase sempre estão ligadas a sinal óptico atenuado (fraco).',
+        meaning: 'FALHA ENCONTRADA! A ONU está ONLINE, mas o RX está em -29.8 dBm (o ideal é entre -15 e -25 dBm). Sinal muito fraco indica fibra dobrada, conector sujo ou fusão ruim.'
+      },
+      {
+        cmd: 'ping 8.8.8.8',
+        stage: 'net',
+        status: 'error',
+        title: 'Testar perda de pacotes',
+        why: 'Confirmar o impacto do sinal óptico fraco na qualidade da navegação.',
+        meaning: 'CONFIRMADO: 50% de perda de pacotes e latência alta (185 ms). Ação no SGP: enviar técnico para refazer conector/alinhar sinal óptico.'
+      }
+    ],
+    terminalContext: {
+      hostname: 'noc-sgp',
+      commands: {
+        'ip a': `1: lo: <LOOPBACK,UP,LOWER_UP> inet 127.0.0.1/8
+2: ppp0: <POINTOPOINT,UP,LOWER_UP> inet 100.64.12.88/32 scope global ppp0`,
+        'olt-status': `[SGP -> OLT-SUL PON 0/3/7] ONT: HWTC-55D9 | Status: ONLINE | RX: -29.8 dBm (CRÍTICO / ATENUADO) | TX: +2.1 dBm`,
+        'ping 8.8.8.8': `PING 8.8.8.8: 4 packets transmitted, 2 received, 50% packet loss, rtt avg = 185.4 ms`
+      }
+    },
+    options: [
+      { id: 'a', text: 'Sinal óptico atenuado (-29.8 dBm) na ONT/OLT causando perda de pacotes e lentidão.', correct: true },
+      { id: 'b', text: 'Falta de rota padrão no servidor do cliente.', correct: false },
+      { id: 'c', text: 'Queda total do protocolo BGP na borda.', correct: false },
+      { id: 'd', text: 'Servidor DHCP sem IPs disponíveis.', correct: false }
+    ],
+    explanation: 'Mesmo com a ONT ONLINE, um sinal RX de -29.8 dBm está muito fora da faixa saudável (-15 a -25 dBm), gerando perda de pacotes (50%) e lentidão. No SGP, abre-se OS de manutenção física (conector/fibra).'
+  },
+  {
+    id: 'IXC-4210',
+    system: 'IXC Provedor',
+    client: 'Escritório Contábil Alfa',
+    plan: '500 Mega',
+    priority: 'Alta',
+    symptom: 'Nenhum site abre pelo navegador (dá erro de endereço não encontrado), mas o WhatsApp no celular do escritório às vezes notifica.',
+    hint: 'Teste primeiro o ping para um IP direto (8.8.8.8) e depois a resolução de nomes (dig google.com).',
+    pipelineStages: [
+      { id: 'ip', label: '1. IP e Rota', layer: 'Camada 2' },
+      { id: 'net', label: '2. Ping por IP', layer: 'Camada 2' },
+      { id: 'dns', label: '3. Resolução DNS', layer: 'Camada 4' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'ip route',
+        stage: 'ip',
+        status: 'ok',
+        title: 'Conferir rota padrão',
+        why: 'Garantir que o Linux tem saída para a internet via gateway.',
+        meaning: 'ROTA OK! Existe "default via 192.168.1.1 dev eth0".'
+      },
+      {
+        cmd: 'ping 8.8.8.8',
+        stage: 'net',
+        status: 'ok',
+        title: 'Testar conectividade por IP (Camada Internet)',
+        why: 'Se o ping para 8.8.8.8 funcionar, significa que a internet em si (fibra, IP, rotas, BGP) está funcionando!',
+        meaning: 'INTERNET OK! 0% de perda de pacotes em 11 ms. O problema NÃO é falta de internet.'
+      },
+      {
+        cmd: 'dig google.com',
+        stage: 'dns',
+        status: 'error',
+        title: 'Testar resolução de nomes (DNS - Camada Aplicação)',
+        why: 'Sites precisam do DNS para traduzir "google.com" em um endereço IP. Vamos testar se o DNS responde.',
+        meaning: 'FALHA ENCONTRADA! "connection timed out; no servers could be reached". O servidor DNS configurado no cliente não responde. Por isso o IP (8.8.8.8) funciona mas nomes de sites não abrem!'
+      }
+    ],
+    terminalContext: {
+      hostname: 'pc-contabil',
+      commands: {
+        'ip route': `default via 192.168.1.1 dev eth0
+192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.25`,
+        'ping 8.8.8.8': `PING 8.8.8.8: 3 packets transmitted, 3 received, 0% packet loss, time 11.2 ms`,
+        'dig google.com': `;; connection timed out; no servers could be reached (DNS configurado: 192.168.1.250)`
+      }
+    },
+    options: [
+      { id: 'a', text: 'Rompimento de fibra na OLT.', correct: false },
+      { id: 'b', text: 'Falha de DNS (Camada de Aplicação): a conectividade IP funciona (ping 8.8.8.8 OK), mas não resolve nomes de domínio.', correct: true },
+      { id: 'c', text: 'Cabo de rede desconectado na placa eth0.', correct: false },
+      { id: 'd', text: 'Falta de rota padrão no Linux.', correct: false }
+    ],
+    explanation: 'Esse é um clássico de entrevista! Se "ping 8.8.8.8" funciona mas sites não abrem, as Camadas 1 e 2 (fibra, cabo, IP, roteamento) estão OK. O problema está na Camada de Aplicação (DNS) — basta corrigir o servidor DNS (ex.: DNS do provedor ou 1.1.1.1 / 8.8.8.8).'
+  },
+  {
+    id: 'SGP-9012',
+    system: 'SGP',
+    client: 'Hotel Vista Mar (Corporativo)',
+    plan: '1 Giga Dedicado',
+    priority: 'Alta',
+    symptom: 'Link dedicado recém-ativado não fecha comunicação com o gateway corporativo, apesar da fibra estar com sinal ótimo.',
+    hint: 'Verifique a fibra na OLT e depois confira em qual VLAN a porta do cliente foi provisionada.',
+    pipelineStages: [
+      { id: 'olt', label: '1. Fibra / OLT', layer: 'Camada 1' },
+      { id: 'vlan', label: '2. VLAN (802.1Q)', layer: 'Camada 1/2' },
+      { id: 'gw', label: '3. Gateway Corp', layer: 'Camada 2' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'olt-status',
+        stage: 'olt',
+        status: 'ok',
+        title: 'Checar sinal da ONU na OLT',
+        why: 'Confirmar que a fibra do link dedicado está ativa e sem atenuação.',
+        meaning: 'FIBRA OK! ONU ONLINE com RX -17.1 dBm.'
+      },
+      {
+        cmd: 'vlan-check',
+        stage: 'vlan',
+        status: 'error',
+        title: 'Conferir VLAN configurada na porta',
+        why: 'Em provedores, clientes residenciais e dedicados ficam em VLANs separadas. Se estiver na VLAN errada, os pacotes ficam isolados.',
+        meaning: 'FALHA ENCONTRADA! A porta do cliente está na VLAN 100 (Residencial PPPoE), mas o link dedicado precisa da VLAN 300 (Corporativo). Por estar em outra rede lógica, ele não enxerga o gateway!'
+      },
+      {
+        cmd: 'ping 172.16.30.1',
+        stage: 'gw',
+        status: 'error',
+        title: 'Testar ping no gateway corporativo',
+        why: 'Confirmar que o cliente não consegue alcançar o roteador da rede corporativa.',
+        meaning: 'CONFIRMADO: 100% packet loss (Destination Host Unreachable). Corrigir a tag de VLAN para 300 na OLT/Switch resolve o problema.'
+      }
+    ],
+    terminalContext: {
+      hostname: 'noc-sgp',
+      commands: {
+        'olt-status': `[SGP -> OLT-CORP PON 0/1/1] ONU: HWTC-88F0 | Status: ONLINE | RX: -17.1 dBm (OK)`,
+        'vlan-check': `Porta PON 0/1/1 ONU 14 -> VLAN atual: 100 (RESIDENCIAL)\nEsperado no contrato (SGP): VLAN 300 (LINK DEDICADO CORP)`,
+        'ping 172.16.30.1': `PING 172.16.30.1: 3 packets transmitted, 0 received, 100% packet loss`
+      }
+    },
+    options: [
+      { id: 'a', text: 'Porta provisionada na VLAN incorreta (VLAN 100 residencial em vez de VLAN 300 corporativa), isolando o tráfego na Camada 2.', correct: true },
+      { id: 'b', text: 'Sinal óptico em LOS na OLT.', correct: false },
+      { id: 'c', text: 'Problema de DNS no navegador do cliente.', correct: false },
+      { id: 'd', text: 'Queda de sessão BGP internacional.', correct: false }
+    ],
+    explanation: 'VLANs separam redes logicamente na Camada 2. Como a ONU foi colocada na VLAN 100 em vez da VLAN 300, o tráfego do cliente não chega ao roteador/gateway da rede corporativa.'
+  },
+  {
+    id: 'IXC-4308',
+    system: 'IXC Provedor',
+    client: 'Monitoramento Interno (POP-B)',
+    plan: 'Backbone Interno',
+    priority: 'Alta',
+    symptom: 'O link principal de fibra entre o POP-A e o POP-B rompeu. Os clientes continuaram navegando, mas o servidor de backup (rota estática) perdeu acesso.',
+    hint: 'Compare o estado do OSPF (roteamento dinâmico) com a tabela de rotas do servidor de backup (roteamento estático).',
+    pipelineStages: [
+      { id: 'ospf', label: '1. OSPF (Core)', layer: 'Dinâmico' },
+      { id: 'route', label: '2. Rota Servidor', layer: 'Estático' },
+      { id: 'ping', label: '3. Acesso POP-B', layer: 'Camada 2' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'ospf-status',
+        stage: 'ospf',
+        status: 'ok',
+        title: 'Verificar convergência do OSPF no Core',
+        why: 'Ver se o protocolo dinâmico interno (OSPF) redirecionou o tráfego automaticamente pela rota reserva.',
+        meaning: 'OSPF OK! O link principal (eth1) caiu, mas o OSPF recalculou automaticamente e desviou o tráfego pelo link backup (eth2). É por isso que os clientes não caíram!'
+      },
+      {
+        cmd: 'ip route',
+        stage: 'route',
+        status: 'error',
+        title: 'Verificar rota no servidor de backup',
+        why: 'Entender por que só o servidor de backup ficou sem acesso ao POP-B.',
+        meaning: 'FALHA ENCONTRADA! O servidor tem uma ROTA ESTÁTICA apontando manualmente para o link que caiu (10.10.1.1). Como rota estática NÃO muda sozinha, o tráfego ficou preso no link fora do ar.'
+      },
+      {
+        cmd: 'ping 10.20.0.10',
+        stage: 'ping',
+        status: 'error',
+        title: 'Testar acesso ao POP-B pelo servidor',
+        why: 'Confirmar a indisponibilidade pela rota estática quebrada.',
+        meaning: 'CONFIRMADO: 100% packet loss. Solução: apontar a rota para o roteador Core (que usa OSPF) em vez de fixar no link direto.'
+      }
+    ],
+    terminalContext: {
+      hostname: 'srv-backup',
+      commands: {
+        'ospf-status': `[CORE-POP-A] OSPF Neighbor 10.10.1.2 (Link Principal): DOWN\n[CORE-POP-A] OSPF Neighbor 10.10.2.2 (Link Reserva): FULL (Rota ativa recalculada automaticamente)`,
+        'ip route': `default via 10.0.0.1 dev eth0
+10.20.0.0/24 via 10.10.1.2 dev eth0 proto static (ROTA ESTÁTICA MANUAL NO LINK CAÍDO)`,
+        'ping 10.20.0.10': `PING 10.20.0.10: 3 packets transmitted, 0 received, 100% packet loss`
+      }
+    },
+    options: [
+      { id: 'a', text: 'O OSPF falhou e derrubou todos os clientes do provedor.', correct: false },
+      { id: 'b', text: 'O OSPF (dinâmico) desviou o tráfego automaticamente, mas o servidor usa rota estática apontada para o link que caiu.', correct: true },
+      { id: 'c', text: 'A ONU do servidor está com sinal -40 dBm.', correct: false },
+      { id: 'd', text: 'Falta de IP via DHCP no servidor.', correct: false }
+    ],
+    explanation: 'Essa é a diferença prática entre roteamento dinâmico (OSPF) e estático: o OSPF detectou a queda e recalculou o caminho pelo link reserva sozinho, mantendo os clientes online. Já a rota estática manual continuou enviando pacotes para o link morto.'
+  },
+  {
+    id: 'SGP-9150',
+    system: 'SGP',
+    client: 'Alerta Geral — Borda do Provedor',
+    plan: 'ASN 26xxxx (Borda)',
+    priority: 'Crítica',
+    symptom: 'Vários clientes ligando: conseguem acessar o site local do provedor (SGP/Central do Assinante), mas não abrem sites externos na Internet.',
+    hint: 'Verifique se a rede interna (OSPF) está de pé e depois cheque o status das sessões BGP no roteador de borda.',
+    pipelineStages: [
+      { id: 'ospf', label: '1. Rede Interna (OSPF)', layer: 'IGP' },
+      { id: 'bgp', label: '2. Borda (BGP)', layer: 'EGP / TCP 179' },
+      { id: 'net', label: '3. Saída Internet', layer: 'Externo' }
+    ],
+    guidedSteps: [
+      {
+        cmd: 'ospf-status',
+        stage: 'ospf',
+        status: 'ok',
+        title: 'Checar roteamento interno (OSPF)',
+        why: 'Confirmar se o problema é dentro do provedor ou na saída para a Internet.',
+        meaning: 'OSPF INTERNO OK! Todos os POPs e servidores internos estão comunicando normalmente (por isso a Central do Assinante abre).'
+      },
+      {
+        cmd: 'bgp-status',
+        stage: 'bgp',
+        status: 'error',
+        title: 'Checar sessões BGP na Borda',
+        why: 'O BGP é quem troca rotas com as operadoras de trânsito e o IX.br. Sem sessão BGP "Established", o provedor fica isolado da Internet.',
+        meaning: 'FALHA ENCONTRADA! A sessão BGP com a Operadora Trânsito-A (AS 6762) está em estado "Active" (tentando conectar, 0 prefixos recebidos) em vez de "Established"!'
+      },
+      {
+        cmd: 'ping 8.8.8.8',
+        stage: 'net',
+        status: 'error',
+        title: 'Testar saída externa para Internet',
+        why: 'Confirmar que sem rotas BGP recebidas, não há caminho para IPs externos.',
+        meaning: 'CONFIRMADO: sem rota externa. Ação: acionar a operadora de trânsito e verificar interface/sessão TCP 179 do BGP.'
+      }
+    ],
+    terminalContext: {
+      hostname: 'borda-bgp-01',
+      commands: {
+        'ospf-status': `[BORDA-01] OSPF Neighbors: CORE-01 (FULL), POP-SUL (FULL) — Rede interna 100% operacional`,
+        'bgp-status': `Neighbor        AS     State        PrefixesRcvd
+200.10.20.1     6762   Active       0   (SESSÃO BGP CAÍDA — Operadora Trânsito-A)`,
+        'ping 8.8.8.8': `ping: connect: Network is unreachable (sem rotas externas recebidas via BGP)`
+      }
+    },
+    options: [
+      { id: 'a', text: 'Queda na sessão BGP com a operadora de trânsito (estado Active, 0 prefixos), isolando o provedor da Internet externa.', correct: true },
+      { id: 'b', text: 'Problema no cabo de rede de um único cliente.', correct: false },
+      { id: 'c', text: 'Erro de VLAN na ONU da casa do cliente.', correct: false },
+      { id: 'd', text: 'Servidor DHCP sem energia.', correct: false }
+    ],
+    explanation: 'OSPF cuida da rede interna (que está OK, por isso o SGP local abre), enquanto o BGP cuida da troca de rotas com a Internet (outros Sistemas Autônomos). Com o BGP fora de "Established" (em "Active" e 0 prefixos), o provedor não tem rotas para alcançar a Internet.'
   }
 ];
 
